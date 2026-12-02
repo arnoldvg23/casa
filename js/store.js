@@ -27,6 +27,15 @@ export function normalizeCode(input) {
 
 const historyKey = (name) => encodeURIComponent(normalize(name)).slice(0, 200);
 
+// Apple Pay: el token és la part secreta de l'enllaç que fa servir l'Atajo de
+// l'iPhone. Qui el conegui pot deixar-hi pagaments, però no llegir-ne cap.
+const TOKEN_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => TOKEN_ALPHABET[b % 62]).join('');
+export const merchantKey = (name) => encodeURIComponent(normalize(name || '')).slice(0, 200) || 'sense-nom';
+export const applePayEndpoint = (token) => (firebaseConfig
+  ? `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/applePay/${token}/payments`
+  : `https://exemple.invalid/applePay/${token}/payments`);
+
 // En mode de prova cada navegador fa de membre diferent, com l'usuari anònim de Firebase.
 function localUid() {
   let uid = localStorage.getItem('casa.uid');
@@ -172,7 +181,39 @@ function localBackend() {
         notifyFinances();
       };
 
+      // Apple Pay en mode de prova: els pagaments s'han de posar a mà a localStorage.
+      const applePayKey = () => `casa.applepay.${localUid()}`;
+      const applePayListeners = new Set();
+      const readApplePay = () => ({ token: null, payments: {}, merchants: {}, ...JSON.parse(localStorage.getItem(applePayKey()) ?? '{}') });
+      const notifyApplePay = () => {
+        const { token, payments, merchants } = readApplePay();
+        const state = { token, payments: Object.values(payments), merchants };
+        applePayListeners.forEach((cb) => cb(state));
+      };
+      const mutateApplePay = (change) => {
+        const data = readApplePay();
+        change(data);
+        localStorage.setItem(applePayKey(), JSON.stringify(data));
+        notifyApplePay();
+      };
+
       return {
+        applePay: {
+          subscribe: (cb) => listen(applePayListeners, cb, notifyApplePay),
+          async createToken() {
+            const token = newToken();
+            mutateApplePay((d) => { d.token = token; });
+            return token;
+          },
+          file: (payment, movement, merchant) => {
+            mutateFinances((d) => { d[`ap-${payment.id}`] = { ...movement, id: `ap-${payment.id}` }; });
+            mutateApplePay((d) => {
+              delete d.payments[payment.id];
+              if (merchant) d.merchants[merchantKey(merchant.name)] = merchant;
+            });
+          },
+          discard: (payment) => mutateApplePay((d) => { delete d.payments[payment.id]; }),
+        },
         finances: {
           subscribe: (cb) => listen(financeListeners, cb, notifyFinances),
           add: (m) => mutateFinances((d) => { const id = crypto.randomUUID(); d[id] = { ...m, id }; }),
@@ -214,7 +255,7 @@ function localBackend() {
         subscribe: (cb) => listen(listeners, cb, notify),
         close() {
           removeEventListener('storage', onStorage);
-          [listeners, wishListeners, giftListeners, financeListeners].forEach((set) => set.clear());
+          [listeners, wishListeners, giftListeners, financeListeners, applePayListeners].forEach((set) => set.clear());
         },
         add: (item) => mutate((d) => { const id = crypto.randomUUID(); d.items[id] = { ...item, id }; }),
         update: (id, patch) => mutate((d) => { Object.assign(d.items[id], patch); }),
@@ -361,10 +402,64 @@ async function firebaseBackend() {
       };
       const both = (a, b) => () => { a(); b(); };
 
+      // Apple Pay: applePay/{token} diu de qui és l'enllaç i a payments hi
+      // escriu l'Atajo. merchants guarda la secció de cada comerç ja classificat.
+      const applePayTokens = fs.query(fs.collection(db, 'applePay'), fs.where('uid', '==', uid));
+      const merchants = fs.collection(userRef(uid), 'merchants');
+      const paymentsOf = (token) => fs.collection(db, 'applePay', token, 'payments');
+
       return {
         close() {
           open.forEach((stop) => stop());
           open.clear();
+        },
+        applePay: {
+          subscribe(cb) {
+            const state = { token: null, payments: [], merchants: {} };
+            const emit = () => cb({ ...state });
+            let stopPayments = () => {};
+            const stopTokens = listen(applePayTokens, (snapshot) => {
+              // Si n'hi hagués més d'un, mana el més nou.
+              const newest = snapshot.docs.sort((a, b) => (b.get('createdAt') ?? 0) - (a.get('createdAt') ?? 0))[0];
+              const token = newest?.id ?? null;
+              if (token === state.token) return;
+              stopPayments();
+              state.token = token;
+              state.payments = [];
+              stopPayments = token
+                ? listen(paymentsOf(token), (payments) => {
+                  state.payments = payments.docs.map((d) => ({ ...d.data(), id: d.id, path: d.ref.path }));
+                  emit();
+                })
+                : () => {};
+              emit();
+            });
+            const stopMerchants = listen(merchants, (snapshot) => {
+              state.merchants = Object.fromEntries(snapshot.docs.map((d) => [d.id, d.data()]));
+              emit();
+            });
+            return () => { stopTokens(); stopPayments(); stopMerchants(); };
+          },
+          // Un enllaç nou invalida l'anterior (per si s'ha filtrat).
+          async createToken() {
+            const old = await fs.getDocs(applePayTokens);
+            const token = newToken();
+            const batch = fs.writeBatch(db);
+            old.docs.forEach((d) => batch.delete(d.ref));
+            batch.set(fs.doc(db, 'applePay', token), { uid, createdAt: Date.now() });
+            await batch.commit();
+            return token;
+          },
+          // Passa el pagament a Finances. L'id fix fa que, si dos mòbils el
+          // processen alhora, no surti repetit.
+          file(payment, movement, merchant) {
+            const batch = fs.writeBatch(db);
+            batch.set(fs.doc(movements, `ap-${payment.id}`), movement);
+            batch.delete(fs.doc(db, payment.path));
+            if (merchant) batch.set(fs.doc(merchants, merchantKey(merchant.name)), merchant);
+            report(batch.commit());
+          },
+          discard: (payment) => report(fs.deleteDoc(fs.doc(db, payment.path))),
         },
         finances: {
           subscribe: (cb) => listen(movements, (snapshot) => cb(snapshot.docs.map((d) => ({ ...d.data(), id: d.id })))),

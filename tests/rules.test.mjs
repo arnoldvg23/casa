@@ -171,3 +171,49 @@ describe('comptes i finances', () => {
     await assertFails(db.collection('users/anna/movements').add({ ...movement, amount: 12.5 }));
   });
 });
+
+describe('Apple Pay', () => {
+  const TOKEN = 'Abcdefghijklmnopqrstuvwxyz012345';
+  const payment = { amount: '12,34 €', merchant: 'Mercadona', date: '2026-12-02T10:15:00+01:00' };
+  const payments = (db, token = TOKEN) => db.collection(`applePay/${token}/payments`);
+  beforeEach(async () => {
+    await assertSucceeds(as('anna').doc(`applePay/${TOKEN}`).set({ uid: 'anna', createdAt: 1 }));
+  });
+
+  test("l'Atajo, sense sessió, deixa pagaments amb l'enllaç bo", async () => {
+    const shortcut = env.unauthenticatedContext().firestore();
+    await assertSucceeds(payments(shortcut).add(payment));
+    await assertFails(payments(shortcut, 'NoExisteixNoExisteixNoExisteix00').add(payment));
+    await assertFails(payments(shortcut).add({ ...payment, admin: true }));
+    await assertFails(payments(shortcut).add({ ...payment, merchant: 'x'.repeat(500) }));
+    await assertFails(payments(shortcut).get());
+  });
+  test('només el dueny llegeix el token i els pagaments i els passa a Finances', async () => {
+    const shortcut = env.unauthenticatedContext().firestore();
+    const ref = await payments(shortcut).add(payment);
+    const db = as('anna');
+    await assertSucceeds(db.collection('applePay').where('uid', '==', 'anna').get());
+    await assertSucceeds(payments(db).get());
+    const batch = db.batch();
+    batch.set(db.doc(`users/anna/movements/ap-${ref.id}`), {
+      section: 'menjar', name: 'Mercadona', amount: 1234, date: '2026-12-02', type: 'out', category: 'menjar', note: 'Apple Pay', createdAt: 1,
+    });
+    batch.delete(payments(db).doc(ref.id));
+    batch.set(db.doc('users/anna/merchants/mercadona'), { section: 'menjar', name: 'Mercadona' });
+    await assertSucceeds(batch.commit());
+
+    const bea = as('bea');
+    await assertFails(bea.collection('applePay').where('uid', '==', 'anna').get());
+    await assertFails(bea.doc(`applePay/${TOKEN}`).get());
+    await assertFails(payments(bea).get());
+    await assertFails(bea.doc('users/anna/merchants/mercadona').get());
+    await assertFails(bea.doc('applePay/TokenDeLaBeaQueEsDeLAnna0000000').set({ uid: 'anna', createdAt: 1 }));
+    await assertFails(db.doc('users/anna/merchants/x').set({ section: 'ingressos', name: 'X' }));
+  });
+  test("fer un enllaç nou esborra l'antic", async () => {
+    const db = as('anna');
+    await assertSucceeds(db.doc(`applePay/${TOKEN}`).delete());
+    await assertFails(payments(env.unauthenticatedContext().firestore()).add(payment));
+    await assertFails(db.doc('applePay/curt').set({ uid: 'anna', createdAt: 1 }));
+  });
+});

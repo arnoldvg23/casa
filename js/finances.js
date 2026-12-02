@@ -1,4 +1,5 @@
 import { ICONS, escapeHtml } from './ui.js';
+import { applePayEndpoint, merchantKey } from './store.js';
 
 // Finances personals, amb la mateixa estructura que el full de càlcul de l'Arnau:
 // quatre seccions de despeses, una d'ingressos i una d'estalvis. Cada compte
@@ -150,7 +151,40 @@ function trendHtml(movements, month) {
     </section>`;
 }
 
-export function mountFinances(root, { store, isAnonymous, openAccount, toast }) {
+// Apple Pay: l'Atajo envia l'import tal com el mostra l'iPhone («12,34 €»,
+// «€12.34»...) i la data en ISO 8601. Retorna el moviment o null si no s'entén.
+export function paymentToMovement(payment, section) {
+  const amount = parseAmount(String(payment.amount ?? '').replace(/[^\d.,]/g, ''));
+  if (!amount) return null;
+  const date = String(payment.date ?? '').match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? todayIso();
+  const name = String(payment.merchant ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Apple Pay';
+  return { section, name, amount, date, type: 'out', category: section, note: 'Apple Pay', createdAt: Date.now() };
+}
+
+function pendingHtml(payments) {
+  if (!payments.length) return '';
+  return `
+    <section class="fin-card applepay-pending" aria-label="Pagaments d'Apple Pay per classificar">
+      <div class="fin-card-head"><h3>Apple Pay</h3><span>${payments.length} per classificar</span></div>
+      <ul>
+        ${payments.map((p) => {
+          const movement = paymentToMovement(p, 'extres');
+          return `
+          <li data-payment="${escapeHtml(p.id)}">
+            <div class="ap-row">
+              <span class="fin-row-name">${escapeHtml(movement?.name ?? (p.merchant || 'Apple Pay'))}<small>${movement ? escapeHtml(shortDay(movement.date)) : 'Import no vàlid'}</small></span>
+              <b>${movement ? formatCents(movement.amount) : escapeHtml(p.amount ?? '')}</b>
+              <button type="button" class="round-btn ap-discard" aria-label="Descarta">${ICONS.close}</button>
+            </div>
+            ${movement ? `<div class="ap-chips">${EXPENSES.map((sec) => `<button type="button" class="ap-chip" data-section="${sec.id}" style="--c:${sec.color}">${sec.icon} ${sec.label}</button>`).join('')}</div>` : ''}
+          </li>`;
+        }).join('')}
+      </ul>
+      <p class="ap-hint">La secció que triïs es recorda per a la propera vegada que paguis al mateix lloc.</p>
+    </section>`;
+}
+
+export function mountFinances(root, { store, applePay, isAnonymous, openAccount, toast }) {
   let movements = [];
   let month = new Date();
   month.setDate(1);
@@ -169,6 +203,7 @@ export function mountFinances(root, { store, isAnonymous, openAccount, toast }) 
       <h2 id="f-month"></h2>
       <button class="round-btn" type="button" id="f-next" aria-label="Mes següent">${ICONS.chevron}</button>
     </div>
+    <div id="f-applepay"></div>
     <div id="f-stats"></div>
     <div class="fin-actions">
       <button type="button" class="fin-action primary" id="f-add"><span>${ICONS.plus}</span>Afegeix</button>
@@ -180,6 +215,26 @@ export function mountFinances(root, { store, isAnonymous, openAccount, toast }) 
     <div id="f-trend"></div>
     <h3 class="fin-title">Seccions</h3>
     <div class="fin-sections" id="f-sections"></div>
+    <button type="button" class="fin-card ap-setup" id="f-ap-open" ${applePay ? '' : 'hidden'}>
+      <span class="item-icon">📱</span>
+      <span class="fin-section-name">Apunta els pagaments d'Apple Pay<small id="f-ap-status">Sense configurar</small></span>
+      <span class="fin-chevron">${ICONS.chevron}</span>
+    </button>
+    <dialog class="sheet" id="f-ap-sheet">
+      <div class="sheet-body">
+        <h2>Apple Pay</h2>
+        <p class="ap-text">Amb una automatització de l'app Dreceres (Atajos), cada pagament amb Apple Pay arriba aquí sol. Els comerços que ja has classificat van directes a la seva secció; els nous els tries amb un toc.</p>
+        <div id="f-ap-empty">
+          <button class="btn" type="button" id="f-ap-create">Crea el meu enllaç</button>
+        </div>
+        <div id="f-ap-ready" hidden>
+          <label class="field"><span>Enllaç per a la drecera (URL)</span><textarea id="f-ap-url" rows="4" readonly></textarea></label>
+          <button class="btn" type="button" id="f-ap-copy">Copia l'enllaç</button>
+          <p class="ap-text">És personal: qui el tingui et pot afegir pagaments (no veure'ls). Si se t'escapa, fes-ne un de nou i canvia'l a la drecera.</p>
+          <button class="btn secondary" type="button" id="f-ap-renew">Fes un enllaç nou</button>
+        </div>
+      </div>
+    </dialog>
     <dialog class="sheet" id="f-editor">
       <form class="sheet-body" method="dialog" id="f-form" novalidate>
         <h2 id="f-editor-title">Afegeix</h2>
@@ -335,8 +390,101 @@ export function mountFinances(root, { store, isAnonymous, openAccount, toast }) 
     movements = all;
     render();
   });
+  const stopApplePay = applePay ? mountApplePay() : () => {};
+
+  // Apple Pay: els pagaments de comerços coneguts passen sols a la seva secció;
+  // els altres esperen a dalt de tot que se'ls triï secció.
+  function mountApplePay() {
+    const pendingBox = root.querySelector('#f-applepay');
+    const sheet = root.querySelector('#f-ap-sheet');
+    const urlBox = root.querySelector('#f-ap-url');
+    let state = { token: null, payments: [], merchants: {} };
+    const filed = new Set(); // ja enviats, per no repetir-los mentre arriba el canvi
+
+    const file = (payment, section, remember) => {
+      const movement = paymentToMovement(payment, section);
+      if (!movement || filed.has(payment.id)) return null;
+      filed.add(payment.id);
+      applePay.file(payment, movement, remember ? { section, name: movement.name } : null);
+      return movement;
+    };
+
+    function update(next) {
+      state = next;
+      const known = [];
+      const pending = state.payments.filter((p) => {
+        if (filed.has(p.id)) return false;
+        const rule = state.merchants[merchantKey(paymentToMovement(p, 'extres')?.name)];
+        const movement = rule && file(p, rule.section, false);
+        if (movement) known.push(movement);
+        return !movement;
+      }).sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
+      if (known.length === 1) {
+        const [m] = known;
+        toast(`Apple Pay: ${m.name} ${formatCents(m.amount)} a ${sectionById(m.section).label}`);
+      } else if (known.length > 1) {
+        toast(`Apple Pay: ${known.length} pagaments apuntats`);
+      }
+      pendingBox.innerHTML = pendingHtml(pending);
+      root.querySelector('#f-ap-status').textContent = state.token ? 'Activat' : 'Sense configurar';
+      root.querySelector('#f-ap-empty').hidden = Boolean(state.token);
+      root.querySelector('#f-ap-ready').hidden = !state.token;
+      urlBox.value = state.token ? applePayEndpoint(state.token) : '';
+    }
+
+    pendingBox.addEventListener('click', (event) => {
+      const payment = state.payments.find((p) => p.id === event.target.closest('[data-payment]')?.dataset.payment);
+      if (!payment) return;
+      if (event.target.closest('.ap-discard')) {
+        filed.add(payment.id);
+        applePay.discard(payment);
+        update(state);
+        return;
+      }
+      const section = event.target.closest('.ap-chip')?.dataset.section;
+      if (!section) return;
+      const movement = file(payment, section, true);
+      if (!movement) return;
+      open.add(section);
+      // La regla nova pot classificar sola els altres pagaments del mateix comerç.
+      state.merchants = { ...state.merchants, [merchantKey(movement.name)]: { section, name: movement.name } };
+      update(state);
+    });
+
+    const createToken = async (button) => {
+      button.disabled = true;
+      try {
+        await applePay.createToken();
+      } catch (err) {
+        console.error(err);
+        toast("No s'ha pogut crear l'enllaç. Comprova la connexió.");
+      } finally {
+        button.disabled = false;
+      }
+    };
+    root.querySelector('#f-ap-open').addEventListener('click', () => sheet.showModal());
+    root.querySelector('#f-ap-create').addEventListener('click', (e) => createToken(e.currentTarget));
+    root.querySelector('#f-ap-renew').addEventListener('click', (e) => createToken(e.currentTarget));
+    root.querySelector('#f-ap-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(urlBox.value);
+        toast('Enllaç copiat');
+      } catch {
+        urlBox.select();
+      }
+    });
+    sheet.addEventListener('click', (event) => {
+      if (event.target === sheet) sheet.close();
+    });
+
+    return applePay.subscribe(update);
+  }
+
   return {
-    destroy: unsubscribe,
+    destroy() {
+      unsubscribe();
+      stopApplePay();
+    },
     // Crear el compte no canvia l'uid: només cal amagar l'avís.
     setAnonymous(anonymous) {
       root.querySelector('#f-account').hidden = !anonymous;

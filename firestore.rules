@@ -82,6 +82,40 @@ service cloud.firestore {
         allow create, update: if request.auth != null && request.auth.uid == uid
           && validMovement(request.resource.data);
       }
+
+      // Apple Pay: comerç → secció que l'app recorda per classificar sola.
+      match /merchants/{merchant} {
+        allow read, delete: if request.auth != null && request.auth.uid == uid;
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['section', 'name'])
+          && request.resource.data.section in ['menjar', 'fixes', 'compres', 'extres']
+          && nameField(request.resource.data, 80);
+      }
+    }
+
+    // Apple Pay: l'automatització d'Atajos de l'iPhone no té sessió, així que
+    // escriu amb un enllaç secret. applePay/{token} diu de qui és; qualsevol que
+    // conegui el token pot deixar-hi un pagament, però només el dueny el llegeix.
+    function applePayOwner(token) {
+      return get(/databases/$(database)/documents/applePay/$(token)).data.uid;
+    }
+    match /applePay/{token} {
+      allow get, delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow list: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null && token.size() >= 24
+        && request.resource.data.uid == request.auth.uid
+        && onlyKeys(['uid', 'createdAt']) && timeField(request.resource.data, 'createdAt');
+
+      match /payments/{payment} {
+        allow read, delete: if request.auth != null && applePayOwner(token) == request.auth.uid;
+        allow create: if exists(/databases/$(database)/documents/applePay/$(token))
+          && onlyKeys(['amount', 'merchant', 'date', 'card'])
+          && request.resource.data.amount is string && request.resource.data.amount.size() > 0
+          && request.resource.data.amount.size() <= 40
+          && textField(request.resource.data, 'merchant', 120)
+          && textField(request.resource.data, 'date', 40)
+          && textField(request.resource.data, 'card', 80);
+      }
     }
 
     // Nadie puede listar los hogares: para entrar hay que conocer el código.

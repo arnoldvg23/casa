@@ -512,6 +512,7 @@ function renderHome(backend, profile) {
   const gifts = mountGifts(app.querySelector('#view-nadal'), { store: store.gifts, profile, toast });
   const finances = mountFinances(app.querySelector('#view-finances'), {
     store: store.finances,
+    applePay: store.applePay,
     isAnonymous: backend.account.current().anonymous,
     openAccount: () => openAccountSheet(backend, {
       mode: 'create',
