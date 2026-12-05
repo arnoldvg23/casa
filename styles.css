@@ -445,7 +445,7 @@ a.btn { display: grid; place-items: center; text-decoration: none; }
 
 .donut-wrap { position: relative; width: min(220px, 70%); margin: 4px auto 14px; }
 .donut { width: 100%; height: auto; transform: rotate(-90deg); }
-.donut circle { fill: none; stroke-width: 11; stroke-linecap: round; }
+.donut circle { fill: none; stroke-width: 11; stroke-linecap: butt; }
 .donut .track { stroke: var(--surface-2); }
 .donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .donut-center b { font-size: 24px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }

@@ -5,12 +5,12 @@ import { applePayEndpoint, merchantKey } from './store.js';
 // quatre seccions de despeses, una d'ingressos i una d'estalvis. Cada compte
 // només veu els seus moviments (users/{uid}/movements, protegit per les regles).
 export const SECTIONS = [
-  { id: 'menjar', label: 'Menjar', icon: '🛒', color: '#245c43', kind: 'out' },
-  { id: 'fixes', label: 'Fixes', icon: '📌', color: '#4f9270', kind: 'out' },
-  { id: 'compres', label: 'Compres', icon: '🛍️', color: '#8dc0a0', kind: 'out' },
-  { id: 'extres', label: 'Extres', icon: '🎉', color: '#c9a64a', kind: 'out' },
-  { id: 'ingressos', label: 'Ingressos', icon: '💼', color: '#2f7d55', kind: 'in' },
-  { id: 'estalvis', label: 'Estalvis', icon: '🐷', color: '#4f86a0', kind: 'save' },
+  { id: 'menjar', label: 'Menjar', icon: '🛒', color: '#2e8b57', kind: 'out' },
+  { id: 'fixes', label: 'Fixes', icon: '📌', color: '#3a6fc4', kind: 'out' },
+  { id: 'compres', label: 'Compres', icon: '🛍️', color: '#e8793a', kind: 'out' },
+  { id: 'extres', label: 'Extres', icon: '🎉', color: '#9b5bc8', kind: 'out' },
+  { id: 'ingressos', label: 'Ingressos', icon: '💼', color: '#c99a1e', kind: 'in' },
+  { id: 'estalvis', label: 'Estalvis', icon: '🐷', color: '#d9507e', kind: 'save' },
 ];
 const EXPENSES = SECTIONS.filter((s) => s.kind === 'out');
 const sectionById = (id) => SECTIONS.find((s) => s.id === id);
@@ -99,11 +99,13 @@ function heroHtml({ totals, spent, available, left }) {
 function donutHtml({ totals, spent, available, left }) {
   if (!spent) return '';
   const shown = EXPENSES.filter((s) => totals[s.id] > 0);
-  const gap = shown.length > 1 ? 3 : 0;
+  // Extrems plans (sense arrodonir) i una separació fixa: així cap tram no
+  // trepitja el del costat, ni tan sols els molt petits.
+  const gap = shown.length > 1 ? 1.2 : 0;
   let start = 0;
   const arcs = shown.map((s) => {
     const share = (totals[s.id] / spent) * 100;
-    const length = Math.max(share - gap, 0.5);
+    const length = Math.max(share - gap, 0.6);
     const arc = `<circle r="42" cx="50" cy="50" pathLength="100" stroke="${s.color}" stroke-dasharray="${length} ${100 - length}" stroke-dashoffset="${-start - gap / 2}"></circle>`;
     start += share;
     return arc;
