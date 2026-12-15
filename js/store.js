@@ -106,7 +106,7 @@ function localBackend() {
     hasPendingWrites: async () => false,
     forgetDevice: async () => {},
     async createHome(code) {
-      localStorage.setItem(keyFor(code), JSON.stringify({ items: {}, history: {}, wishes: {}, gifts: {}, members: {} }));
+      localStorage.setItem(keyFor(code), JSON.stringify({ items: {}, history: {}, wishes: {}, gifts: {}, members: {}, chores: {} }));
     },
     async homeExists(code) {
       return read(code) !== null;
@@ -152,11 +152,27 @@ function localBackend() {
         localStorage.setItem(keyFor(code), JSON.stringify(data));
         notifyGifts();
       };
+      // Tasques: com Nadal, cadascú només toca les seves (camp uid).
+      const choreListeners = new Set();
+      const notifyChores = () => {
+        const data = read(code);
+        const state = { chores: Object.values(data.chores ?? {}), members: Object.values(data.members ?? {}) };
+        choreListeners.forEach((cb) => cb(state));
+      };
+      const mutateChores = (change) => {
+        const data = read(code);
+        data.chores ??= {};
+        data.chorePhotos ??= {};
+        change(data);
+        localStorage.setItem(keyFor(code), JSON.stringify(data));
+        notifyChores();
+      };
       const onStorage = (event) => {
         if (event.key !== keyFor(code)) return;
         notify();
         notifyWishes();
         notifyGifts();
+        notifyChores();
       };
       addEventListener('storage', onStorage);
       // Cada subscribe torna la funció que el cancel·la, com onSnapshot.
@@ -245,6 +261,33 @@ function localBackend() {
             });
           },
         },
+        chores: {
+          uid,
+          subscribe: (cb) => listen(choreListeners, cb, notifyChores),
+          add: async (chore, full) => {
+            const id = crypto.randomUUID();
+            mutateChores((d) => {
+              d.chores[id] = { ...chore, uid, id };
+              if (full) d.chorePhotos[id] = full;
+            });
+            return id;
+          },
+          loadPhoto: async (id) => read(code).chorePhotos?.[id] ?? '',
+          update: (id, patch, full) => mutateChores((d) => {
+            Object.assign(d.chores[id], patch);
+            if (full === undefined) return;
+            if (full) d.chorePhotos[id] = full;
+            else delete d.chorePhotos[id];
+          }),
+          async remove(chore) {
+            const full = read(code).chorePhotos?.[chore.id];
+            mutateChores((d) => { delete d.chores[chore.id]; delete d.chorePhotos[chore.id]; });
+            return () => mutateChores((d) => {
+              d.chores[chore.id] = chore;
+              if (full) d.chorePhotos[chore.id] = full;
+            });
+          },
+        },
         wishes: {
           subscribe: (cb) => listen(wishListeners, cb, notifyWishes),
           add: (wish) => mutateWishes((ws) => { const id = crypto.randomUUID(); ws[id] = { ...wish, id }; }),
@@ -255,7 +298,7 @@ function localBackend() {
         subscribe: (cb) => listen(listeners, cb, notify),
         close() {
           removeEventListener('storage', onStorage);
-          [listeners, wishListeners, giftListeners, financeListeners, applePayListeners].forEach((set) => set.clear());
+          [listeners, wishListeners, giftListeners, choreListeners, financeListeners, applePayListeners].forEach((set) => set.clear());
         },
         add: (item) => mutate((d) => { const id = crypto.randomUUID(); d.items[id] = { ...item, id }; }),
         update: (id, patch) => mutate((d) => { Object.assign(d.items[id], patch); }),
@@ -389,6 +432,18 @@ async function firebaseBackend() {
           return ''; // sense connexió i sense haver-la vista abans
         }
       };
+      // Tasques de casa: cada tasca porta l'uid de qui l'ha feta i, com a Nadal,
+      // la foto gran va en un document a part.
+      const chores = fs.collection(homeRef(code), 'chores');
+      const chorePhotoRef = (id) => fs.doc(chores, id, 'photo', 'full');
+      const loadChorePhoto = async (id) => {
+        try {
+          const snapshot = await fs.getDoc(chorePhotoRef(id));
+          return snapshot.exists() ? snapshot.get('data') : '';
+        } catch {
+          return '';
+        }
+      };
       const uid = auth.currentUser.uid;
       // Finances personals: sota el compte, no sota la llar. Ningú més les pot llegir.
       const movements = fs.collection(userRef(uid), 'movements');
@@ -505,6 +560,51 @@ async function firebaseBackend() {
               const undo = fs.writeBatch(db);
               undo.set(fs.doc(gifts, id), gift);
               if (full) undo.set(photoRef(id), { data: full });
+              report(undo.commit());
+            };
+          },
+        },
+        chores: {
+          uid,
+          subscribe(cb) {
+            const state = { chores: [], members: [] };
+            const docs = (snapshot) => snapshot.docs.map((d) => ({ ...d.data(), id: d.id }));
+            return both(
+              listen(chores, (snapshot) => { state.chores = docs(snapshot); cb({ ...state }); }),
+              listen(members, (snapshot) => { state.members = docs(snapshot); cb({ ...state }); }),
+            );
+          },
+          // La tasca i la foto gran en el mateix lot: les regles miren el dueny amb getAfter.
+          async add(chore, full) {
+            const ref = fs.doc(chores);
+            const batch = fs.writeBatch(db);
+            batch.set(ref, { ...chore, uid });
+            if (full) batch.set(chorePhotoRef(ref.id), { data: full });
+            report(batch.commit());
+            return ref.id;
+          },
+          loadPhoto: loadChorePhoto,
+          update(id, patch, full) {
+            if (full === undefined) {
+              report(fs.updateDoc(fs.doc(chores, id), patch));
+              return;
+            }
+            const batch = fs.writeBatch(db);
+            batch.update(fs.doc(chores, id), patch);
+            if (full) batch.set(chorePhotoRef(id), { data: full });
+            else batch.delete(chorePhotoRef(id));
+            report(batch.commit());
+          },
+          async remove({ id, ...chore }) {
+            const full = chore.thumb ? await loadChorePhoto(id) : '';
+            const batch = fs.writeBatch(db);
+            batch.delete(fs.doc(chores, id));
+            if (chore.thumb) batch.delete(chorePhotoRef(id));
+            report(batch.commit());
+            return () => {
+              const undo = fs.writeBatch(db);
+              undo.set(fs.doc(chores, id), chore);
+              if (full) undo.set(chorePhotoRef(id), { data: full });
               report(undo.commit());
             };
           },

@@ -56,6 +56,17 @@ service cloud.firestore {
       return /databases/$(database)/documents/households/$(home)/gifts/$(gift);
     }
 
+    // Tasques de casa: una tasca feta, amb els punts que val (1 a 20).
+    function validChore(d) {
+      return nameField(d, 80) && d.points is int && d.points >= 1 && d.points <= 20
+        && d.day is string && d.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && textField(d, 'emoji', 16) && textField(d, 'addedBy', 40)
+        && textField(d, 'thumb', 60000) && timeField(d, 'createdAt');
+    }
+    function chorePath(home, chore) {
+      return /databases/$(database)/documents/households/$(home)/chores/$(chore);
+    }
+
     // Finances: una secció i un concepte (o el format antic de tipus i categoria).
     function validMovement(data) {
       return data.amount is int && data.amount > 0 && data.amount <= 100000000
@@ -168,6 +179,31 @@ service cloud.firestore {
             && request.resource.data.keys().hasOnly(['data'])
             && request.resource.data.data is string && request.resource.data.data.size() <= 700000;
           allow delete: if request.auth != null && get(giftPath(home, gift)).data.uid == request.auth.uid;
+        }
+      }
+      // Tasques: tothom veu les de tothom, però cadascú només apunta, canvia o
+      // esborra les seves (l'uid ha de ser el seu i no es pot canviar).
+      match /chores/{chore} {
+        allow read: if request.auth != null && homeExists(home);
+        allow create: if request.auth != null && homeExists(home)
+          && request.resource.data.uid == request.auth.uid
+          && validChore(request.resource.data)
+          && onlyKeys(['name', 'points', 'day', 'emoji', 'thumb', 'addedBy', 'uid', 'createdAt']);
+        allow update: if request.auth != null
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && validChore(request.resource.data)
+          && onlyChanges(['name', 'points', 'day', 'emoji', 'thumb', 'addedBy']);
+        allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+
+        // La foto gran de la tasca, a part. getAfter perquè va en el mateix lot.
+        match /photo/{doc} {
+          allow read: if request.auth != null && homeExists(home);
+          allow create, update: if request.auth != null && doc == 'full'
+            && getAfter(chorePath(home, chore)).data.uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['data'])
+            && request.resource.data.data is string && request.resource.data.data.size() <= 700000;
+          allow delete: if request.auth != null && get(chorePath(home, chore)).data.uid == request.auth.uid;
         }
       }
       // Cada miembro solo escribe su propio nombre: así tiene su sección aunque esté vacía.
