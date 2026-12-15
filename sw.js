@@ -1,6 +1,6 @@
 // Obre l'app a l'instant i sense cobertura: tot surt de la caché de la versió
 // instal·lada. Quan n'hi ha una de nova, l'app ofereix «Actualitza».
-const CACHE = 'casa-v16';
+const CACHE = 'casa-v17';
 const SHELL = [
   './',
   'index.html',
