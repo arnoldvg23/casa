@@ -3,13 +3,14 @@ import { mountShopping } from './shopping.js';
 import { mountWishes } from './wishes.js';
 import { mountGifts } from './gifts.js';
 import { mountFinances } from './finances.js';
+import { mountChores } from './chores.js';
 import { ICONS, escapeHtml, toast } from './ui.js';
 
 const PROFILE_KEY = 'casa.perfil';
 const INSTALL_DISMISSED_KEY = 'casa.instalacion-descartada';
 const NOTIFY_DISMISSED_KEY = 'casa.avisos-descartats';
 const TAB_KEY = 'casa.pestanya';
-const TABS = ['compra', 'casa', 'nadal', 'finances'];
+const TABS = ['compra', 'casa', 'tasques', 'nadal', 'finances'];
 
 const app = document.getElementById('app');
 const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -419,6 +420,7 @@ function renderSettings(backend, profile) {
       backend.account.remember({ name: profile.name, home: profile.home });
       app.querySelector('.hello h1').textContent = name;
       session?.gifts.rename(name);
+      session?.chores.rename();
     }
     sheet.remove();
   });
@@ -427,7 +429,7 @@ function renderSettings(backend, profile) {
 
 // Sortir del compte o de la llar: no ha de quedar res al mòbil, ni a la
 // caché de Firestore (on hi ha les finances) ni a localStorage.
-const DEVICE_KEYS = [PROFILE_KEY, TAB_KEY, 'casa.finances.seccio'];
+const DEVICE_KEYS = [PROFILE_KEY, TAB_KEY, 'casa.finances.seccio', 'casa.tasques.periode'];
 
 async function leaveDevice(backend, { signOut }) {
   if (await backend.hasPendingWrites()
@@ -475,6 +477,7 @@ function renderHome(backend, profile) {
       <main>
         <section id="view-compra" aria-label="Llista de la compra"></section>
         <section id="view-casa" aria-label="Llista per a casa" hidden></section>
+        <section id="view-tasques" aria-label="Tasques de casa" hidden></section>
         <section id="view-nadal" aria-label="Llista de Nadal" hidden></section>
         <section id="view-finances" aria-label="Les teves finances" hidden></section>
       </main>
@@ -482,6 +485,7 @@ function renderHome(backend, profile) {
     <nav class="tabbar" aria-label="Seccions">
       <button class="tab" type="button" data-tab="compra" aria-label="Compra">${ICONS.cart}<span>Compra</span></button>
       <button class="tab" type="button" data-tab="casa" aria-label="Per a casa">${ICONS.sofa}<span>Per a casa</span></button>
+      <button class="tab" type="button" data-tab="tasques" aria-label="Tasques">${ICONS.broom}<span>Tasques</span></button>
       <button class="tab" type="button" data-tab="nadal" aria-label="Nadal">${ICONS.gift}<span>Nadal</span></button>
       <button class="tab" type="button" data-tab="finances" aria-label="Finances">${ICONS.wallet}<span>Finances</span></button>
     </nav>`;
@@ -510,6 +514,7 @@ function renderHome(backend, profile) {
   const shopping = mountShopping(app.querySelector('#view-compra'), { store, profile, toast });
   const wishes = mountWishes(app.querySelector('#view-casa'), { store: store.wishes, profile, toast });
   const gifts = mountGifts(app.querySelector('#view-nadal'), { store: store.gifts, profile, toast });
+  const chores = mountChores(app.querySelector('#view-tasques'), { store: store.chores, profile, toast });
   const finances = mountFinances(app.querySelector('#view-finances'), {
     store: store.finances,
     applePay: store.applePay,
@@ -522,7 +527,7 @@ function renderHome(backend, profile) {
     }),
     toast,
   });
-  session = { abort, store, gifts, finances, views: [shopping, wishes, gifts, finances] };
+  session = { abort, store, gifts, chores, finances, views: [shopping, wishes, gifts, chores, finances] };
 
   // Les seccions queden muntades i escoltant canvis; la pestanya només decideix quina es veu.
   const showTab = (tab) => {

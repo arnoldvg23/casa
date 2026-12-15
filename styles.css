@@ -311,7 +311,7 @@ dialog.sheet::backdrop { background: rgb(10 14 10 / 45%); }
 /* Pestanyes: barra fixa a baix */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 110px)); justify-content: space-around;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 96px)); justify-content: space-around;
   padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px);
   background: var(--surface); border-top: 1px solid var(--line);
   box-shadow: 0 -6px 20px rgb(20 30 22 / 5%);
@@ -531,3 +531,35 @@ a.btn { display: grid; place-items: center; text-decoration: none; }
   width: 100%; padding: 0; border: 0; outline: 0; resize: none;
   background: none; color: var(--ink); font: 500 12.5px/1.4 ui-monospace, monospace; word-break: break-all;
 }
+
+/* Tasques de casa */
+.chore-hero {
+  margin-bottom: 4px; padding: 16px; border-radius: 24px;
+  background: var(--hero); color: var(--hero-ink); box-shadow: var(--shadow);
+}
+.chore-hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.chore-mine { display: grid; gap: 2px; }
+.chore-mine span { font-size: 13px; font-weight: 600; opacity: .75; }
+.chore-mine strong { font-size: 40px; line-height: 1.05; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.chore-mine small { font-size: 13px; opacity: .75; }
+.chore-period { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgb(255 255 255 / 12%); }
+.chore-period button { min-height: 30px; padding: 0 10px; border-radius: 999px; color: inherit; font-size: 12px; font-weight: 650; opacity: .8; }
+.chore-period button[aria-pressed="true"] { background: var(--hero-ink); color: var(--hero); opacity: 1; }
+.chore-ranking { display: grid; gap: 8px; margin: 14px 0 0; padding: 12px 0 0; list-style: none; border-top: 1px solid rgb(255 255 255 / 14%); }
+.chore-ranking li { display: grid; grid-template-columns: 24px minmax(0, 7em) 1fr auto; align-items: center; gap: 8px; font-size: 13.5px; }
+.chore-ranking li.me { font-weight: 750; }
+.chore-rank { text-align: center; font-size: 14px; opacity: .85; }
+.chore-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chore-bar { height: 8px; overflow: hidden; border-radius: 4px; background: rgb(255 255 255 / 14%); }
+.chore-bar i { display: block; height: 100%; border-radius: 4px; background: #b6e0c4; }
+.chore-ranking b { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+.chore-pts {
+  flex: none; align-self: center; margin-right: 14px; padding: 4px 9px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand); font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.suggest-row .chore-pts { margin-right: 0; }
+.chore-empty { margin-top: 18px; }
+#t-who { margin-bottom: 2px; }
+.chore-points-label { display: block; margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--brand); }
+.segmented.chore-points { grid-template-columns: repeat(5, 1fr); }
+.segmented.chore-points[hidden], .field[hidden] { display: none; }

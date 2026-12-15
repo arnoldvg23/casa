@@ -150,6 +150,48 @@ describe('Nadal', () => {
   });
 });
 
+describe('tasques', () => {
+  const chore = { name: 'Estendre la roba', points: 3, day: '2026-12-15', emoji: '👕', thumb: '', addedBy: 'Anna', createdAt: 1, uid: 'anna' };
+  test('tothom les veu, però cadascú només apunta i toca les seves', async () => {
+    const ref = await assertSucceeds(home(as('anna')).collection('chores').add(chore));
+    await assertSucceeds(home(as('bea')).collection('chores').get());
+    await assertFails(home(as('bea')).collection('chores').add(chore));
+    await assertFails(home(as('bea')).collection('chores').doc(ref.id).update({ points: 8 }));
+    await assertFails(home(as('bea')).collection('chores').doc(ref.id).delete());
+    await assertFails(home(as('anna')).collection('chores').doc(ref.id).update({ uid: 'bea' }));
+    await assertSucceeds(home(as('anna')).collection('chores').doc(ref.id).update({ name: 'Plegar la roba', points: 3, day: '2026-12-14' }));
+    await assertSucceeds(home(as('anna')).collection('chores').doc(ref.id).delete());
+  });
+  test('punts, dia i camps vàlids', async () => {
+    const chores = home(as('anna')).collection('chores');
+    await assertFails(chores.add({ ...chore, points: 0 }));
+    await assertFails(chores.add({ ...chore, points: 21 }));
+    await assertFails(chores.add({ ...chore, points: 2.5 }));
+    await assertFails(chores.add({ ...chore, day: 'avui' }));
+    await assertFails(chores.add({ ...chore, admin: true }));
+    await assertFails(chores.add({ ...chore, thumb: 'x'.repeat(60001) }));
+    await assertFails(home(as('anna'), 'NO-EXISTEIX').collection('chores').add(chore));
+  });
+  test('foto gran a part: només el dueny, en el mateix lot', async () => {
+    const db = as('anna');
+    const ref = home(db).collection('chores').doc();
+    const photo = ref.collection('photo').doc('full');
+    const batch = db.batch();
+    batch.set(ref, { ...chore, thumb: 'data:image/jpeg;base64,petita' });
+    batch.set(photo, { data: 'data:image/jpeg;base64,gran' });
+    await assertSucceeds(batch.commit());
+    const beaPhoto = home(as('bea')).collection('chores').doc(ref.id).collection('photo').doc('full');
+    await assertSucceeds(beaPhoto.get());
+    await assertFails(beaPhoto.set({ data: 'x' }));
+    await assertFails(beaPhoto.delete());
+    await assertFails(ref.collection('photo').doc('altra').set({ data: 'x' }));
+    const remove = db.batch();
+    remove.delete(ref);
+    remove.delete(photo);
+    await assertSucceeds(remove.commit());
+  });
+});
+
 describe('avisos', () => {
   test('cada dispositiu desa el seu token i ningú els llegeix', async () => {
     const devices = home(as('anna')).collection('devices');

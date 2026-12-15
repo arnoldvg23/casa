@@ -1,6 +1,6 @@
 // Obre l'app a l'instant i sense cobertura: tot surt de la caché de la versió
 // instal·lada. Quan n'hi ha una de nova, l'app ofereix «Actualitza».
-const CACHE = 'casa-v15';
+const CACHE = 'casa-v16';
 const SHELL = [
   './',
   'index.html',
@@ -10,6 +10,7 @@ const SHELL = [
   'manifest.webmanifest',
   'js/app.js',
   'js/firebase-config.js',
+  'js/chores.js',
   'js/finances.js',
   'js/gifts.js',
   'js/habits.js',
