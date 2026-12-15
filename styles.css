@@ -563,3 +563,8 @@ a.btn { display: grid; place-items: center; text-decoration: none; }
 .chore-points-label { display: block; margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--brand); }
 .segmented.chore-points { grid-template-columns: repeat(5, 1fr); }
 .segmented.chore-points[hidden], .field[hidden] { display: none; }
+.chore-counter[hidden] { display: none; }
+.chore-counter-row { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 4px 0 2px; }
+.chore-counter-row .round-btn { font-size: 24px; font-weight: 600; color: var(--ink); }
+.chore-counter-row .round-btn[disabled] { opacity: .4; }
+.chore-counter output { min-width: 2.5ch; text-align: center; font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }

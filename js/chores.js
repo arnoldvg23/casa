@@ -8,7 +8,8 @@ import { ICONS, escapeHtml } from './ui.js';
 export const CATALOG = [
   { name: 'Treure el rentaplats', emoji: '🍽️', points: 2, tags: 'buidar plats desar vaixella' },
   { name: 'Posar el rentaplats', emoji: '🍽️', points: 2, tags: 'carregar plats engegar' },
-  { name: 'Rentar els plats a mà', emoji: '🧽', points: 3, tags: 'fregar plats olles pica' },
+  // Aquesta es compta: cada paella o olla fregada és un punt.
+  { name: 'Rentar paelles', emoji: '🥘', points: 1, perUnit: true, tags: 'paella olla olles cassola cassoles fregar plats a ma pica' },
   { name: 'Parar taula', emoji: '🍴', points: 1, tags: 'posar taula' },
   { name: 'Desparar taula', emoji: '🍴', points: 1, tags: 'recollir taula' },
   { name: 'Cuinar', emoji: '🍳', points: 5, tags: 'dinar sopar menjar fer el dinar fer el sopar' },
@@ -77,7 +78,11 @@ function dayTitle(iso) {
 
 const pts = (n) => `${n} ${n === 1 ? 'punt' : 'punts'}`;
 const safePhoto = (photo) => (typeof photo === 'string' && photo.startsWith('data:image/') ? photo : '');
-const validPoints = (n) => Number.isInteger(n) && n >= 1 && n <= 20;
+const MAX_POINTS = 20;
+const validPoints = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_POINTS;
+const catalogTask = (name) => CATALOG.find((t) => t.name === name);
+const isCounted = (chore) => Boolean(catalogTask(chore.name)?.perUnit);
+const countText = (n) => `${n} ${n === 1 ? 'paella o olla' : 'paelles o olles'}`;
 
 // Cerca per nom i per paraules relacionades, sense accents ni majúscules.
 export function searchCatalog(query) {
@@ -100,6 +105,7 @@ export function mountChores(root, { store, profile, toast }) {
   let draft = null;
   let draftThumb = '';
   let draftFull; // undefined: la foto no canvia; '': s'ha tret; text: foto gran nova
+  let draftCount = 1; // només per a les tasques que es compten (paelles)
   let viewingId = null;
 
   root.innerHTML = `
@@ -124,6 +130,14 @@ export function mountChores(root, { store, profile, toast }) {
           </div>
         </div>
         <label class="field" id="t-name-field"><span>Nom de la tasca</span><input name="name" maxlength="80" autocomplete="off" autocapitalize="sentences"></label>
+        <div class="field chore-counter" id="t-counter">
+          <span>Quantes paelles o olles has fregat? Cada una és un punt</span>
+          <div class="chore-counter-row">
+            <button class="round-btn" type="button" id="t-count-minus" aria-label="Una menys">−</button>
+            <output id="t-count" aria-live="polite">1</output>
+            <button class="round-btn" type="button" id="t-count-plus" aria-label="Una més">${ICONS.plus}</button>
+          </div>
+        </div>
         <fieldset class="segmented chore-points" id="t-points-picker">
           <legend>Quants punts val? Més esforç, més punts</legend>
           ${POINT_CHOICES.map((n) => `<label><input type="radio" name="points" value="${n}"><span>${n}</span></label>`).join('')}
@@ -248,7 +262,7 @@ export function mountChores(root, { store, profile, toast }) {
                   ${choreIcon(c)}
                   <span class="item-text">
                     <span class="item-name">${escapeHtml(c.name)}</span>
-                    <span class="item-meta"><b>${escapeHtml(name)}</b>${safePhoto(c.thumb) ? ' · amb foto' : ''}</span>
+                    <span class="item-meta"><b>${escapeHtml(name)}</b>${isCounted(c) ? ` · ${countText(c.points)}` : ''}${safePhoto(c.thumb) ? ' · amb foto' : ''}</span>
                   </span>
                 </button>
                 <span class="chore-pts">+${c.points}</span>
@@ -279,7 +293,7 @@ export function mountChores(root, { store, profile, toast }) {
       <button class="suggest-row" type="button" data-name="${escapeHtml(t.name)}">
         <span class="item-icon">${t.emoji}</span>
         <span class="item-text"><span class="item-name">${escapeHtml(t.name)}</span></span>
-        <span class="chore-pts">${pts(t.points)}</span>
+        <span class="chore-pts">${t.perUnit ? '1 punt cada una' : pts(t.points)}</span>
       </button>`);
     if (query && !exact) {
       rows.push(`
@@ -292,6 +306,13 @@ export function mountChores(root, { store, profile, toast }) {
     suggest.innerHTML = rows.join('');
     suggest.scrollTop = 0;
     suggest.hidden = !rows.length;
+  }
+
+  function showCount() {
+    root.querySelector('#t-count').textContent = draftCount;
+    root.querySelector('#t-count-minus').disabled = draftCount <= 1;
+    root.querySelector('#t-count-plus').disabled = draftCount >= MAX_POINTS;
+    root.querySelector('#t-sheet-points').textContent = `+${pts(draftCount)}`;
   }
 
   function showPhoto() {
@@ -308,6 +329,9 @@ export function mountChores(root, { store, profile, toast }) {
     root.querySelector('#t-sheet-icon').textContent = chore.emoji || CUSTOM_EMOJI;
     root.querySelector('#t-sheet-title').textContent = custom && !editing ? 'Una altra tasca' : chore.name;
     root.querySelector('#t-sheet-points').textContent = custom ? '' : `+${pts(chore.points)}`;
+    const counted = isCounted(chore);
+    draft.counted = counted;
+    root.querySelector('#t-counter').hidden = !counted;
     root.querySelector('#t-name-field').hidden = !custom;
     root.querySelector('#t-points-picker').hidden = !custom;
     form.elements.name.value = chore.name;
@@ -318,6 +342,8 @@ export function mountChores(root, { store, profile, toast }) {
     root.querySelector('#t-save').textContent = editing ? 'Desa' : 'Apunta-la';
     root.querySelector('#t-delete').hidden = !editing;
     error.hidden = true;
+    draftCount = counted && editing ? chore.points : 1;
+    if (counted) showCount();
     showPhoto();
     sheet.showModal();
   }
@@ -355,7 +381,7 @@ export function mountChores(root, { store, profile, toast }) {
     viewerBody.innerHTML = `
       ${thumb ? `<img class="gift-photo" src="${escapeHtml(thumb)}" alt="Foto de ${escapeHtml(chore.name)}">` : ''}
       <h2>${escapeHtml(chore.emoji || CUSTOM_EMOJI)} ${escapeHtml(chore.name)}</h2>
-      <p>Ho ha fet ${escapeHtml(names.get(chore.uid) ?? chore.addedBy ?? 'algú')} · ${escapeHtml(dayTitle(chore.day).toLowerCase())} · +${pts(chore.points)}</p>
+      <p>Ho ha fet ${escapeHtml(names.get(chore.uid) ?? chore.addedBy ?? 'algú')} · ${escapeHtml(dayTitle(chore.day).toLowerCase())}${isCounted(chore) ? ` · ${countText(chore.points)}` : ''} · +${pts(chore.points)}</p>
       <button class="btn secondary" type="button" id="t-viewer-close">Tanca</button>`;
     viewer.showModal();
   }
@@ -405,7 +431,7 @@ export function mountChores(root, { store, profile, toast }) {
     if (!event.target.closest('.item-body')) return;
     const chore = findChore(event.target.closest('.item')?.dataset.id);
     if (!chore) return;
-    if (chore.uid === myUid) openSheet(chore, { editing: true, custom: !CATALOG.some((t) => t.name === chore.name) });
+    if (chore.uid === myUid) openSheet(chore, { editing: true, custom: !catalogTask(chore.name) });
     else openViewer(chore);
   });
 
@@ -423,6 +449,15 @@ export function mountChores(root, { store, profile, toast }) {
     showPhoto();
   });
 
+  root.querySelector('#t-count-minus').addEventListener('click', () => {
+    draftCount = Math.max(1, draftCount - 1);
+    showCount();
+  });
+  root.querySelector('#t-count-plus').addEventListener('click', () => {
+    draftCount = Math.min(MAX_POINTS, draftCount + 1);
+    showCount();
+  });
+
   photoRemove.addEventListener('click', () => {
     draftThumb = '';
     draftFull = '';
@@ -432,7 +467,9 @@ export function mountChores(root, { store, profile, toast }) {
   form.addEventListener('submit', (event) => {
     if (!draft) return;
     const name = (draft.custom ? form.elements.name.value : draft.name).replace(/\s+/g, ' ').trim();
-    const points = draft.custom ? Number(form.querySelector('input[name="points"]:checked')?.value) : draft.points;
+    let { points } = draft;
+    if (draft.custom) points = Number(form.querySelector('input[name="points"]:checked')?.value);
+    if (draft.counted) points = draftCount;
     const day = form.elements.day.value;
     if (!name || !validPoints(points) || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > todayIso()) {
       event.preventDefault();
